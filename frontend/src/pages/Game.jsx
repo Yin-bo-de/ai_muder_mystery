@@ -24,10 +24,20 @@ const TypewriterMessage = ({ from, content, onComplete, startDelay = 0 }) => {
   const [isTyping, setIsTyping] = useState(false)
   const indexRef = useRef(0)
   const startedRef = useRef(false)
+  const completedRef = useRef(false) // 确保onComplete只调用一次
   const typeTimerRef = useRef(null)
   const startTimerRef = useRef(null)
 
+  // 确保content是字符串，避免undefined或其他类型导致异常
+  const safeContent = typeof content === 'string' ? content : String(content || '')
+
   useEffect(() => {
+    // 当content变化时，重置所有状态，重新开始打字机效果
+    indexRef.current = 0
+    startedRef.current = false
+    completedRef.current = false
+    setDisplayText('')
+
     if (startedRef.current) return
     startedRef.current = true
 
@@ -36,14 +46,17 @@ const TypewriterMessage = ({ from, content, onComplete, startDelay = 0 }) => {
 
       const typeChar = () => {
         // 处理内容为空的情况
-        if (!content || indexRef.current >= content.length) {
-          setDisplayText(content || '')
+        if (indexRef.current >= safeContent.length) {
+          setDisplayText(safeContent)
           setIsTyping(false)
-          onComplete?.()
+          if (!completedRef.current && onComplete) {
+            completedRef.current = true
+            onComplete()
+          }
           return
         }
 
-        setDisplayText(content.slice(0, indexRef.current + 1))
+        setDisplayText(safeContent.slice(0, indexRef.current + 1))
         indexRef.current++
         typeTimerRef.current = setTimeout(typeChar, 30)
       }
@@ -55,7 +68,7 @@ const TypewriterMessage = ({ from, content, onComplete, startDelay = 0 }) => {
       if (startTimerRef.current) clearTimeout(startTimerRef.current)
       if (typeTimerRef.current) clearTimeout(typeTimerRef.current)
     }
-  }, [content, onComplete, startDelay])
+  }, [safeContent, onComplete, startDelay])
 
   return (
     <div className="flex justify-start">
@@ -94,6 +107,7 @@ const Game = () => {
   const [gameEnded, setGameEnded] = useState(false)
   const [showGameEndModal, setShowGameEndModal] = useState(false)
   const [pendingMessages, setPendingMessages] = useState([])
+  const pendingMessagesRef = useRef([]) // 用ref保存pendingMessages避免闭包问题
   const [typingIndex, setTypingIndex] = useState(0)
   const [requestingClue, setRequestingClue] = useState(false)
   const [showClueModal, setShowClueModal] = useState(false)
@@ -255,15 +269,30 @@ const Game = () => {
   const handleTypewriterComplete = useCallback(() => {
     setTypingIndex(prev => {
       const next = prev + 1
-      if (next >= pendingMessages.length) {
+      const pending = pendingMessagesRef.current
+
+      // 将刚刚打完的这条消息加入到历史消息中
+      if (prev < pending.length) {
+        setMessages(prevMsgs => {
+          // 避免重复添加：检查最后一条消息是否和当前要加的一样
+          const lastMsg = prevMsgs[prevMsgs.length - 1]
+          const currentMsg = pending[prev]
+          if (lastMsg && lastMsg.role === currentMsg.role && lastMsg.content === currentMsg.content) {
+            return prevMsgs // 已经存在，不重复添加
+          }
+          return [...prevMsgs, currentMsg]
+        })
+      }
+
+      if (next >= pending.length) {
         // 所有消息都显示完成
-        setMessages(prevMsgs => [...prevMsgs, ...pendingMessages])
         setPendingMessages([])
+        pendingMessagesRef.current = []
         setLoading(false)
       }
       return next
     })
-  }, [pendingMessages])
+  }, []) // 无依赖，使用ref访问最新数据
 
   // 发送消息
   const handleSendMessage = async (e) => {
@@ -277,6 +306,7 @@ const Game = () => {
     setShowEveryoneHint(false)
     setLoading(true)
     setPendingMessages([])
+    pendingMessagesRef.current = []
     setTypingIndex(0)
 
     try {
@@ -303,14 +333,27 @@ const Game = () => {
 
       // 处理回复 - 支持多条消息
       let newPendingMessages = []
-      if (messages && messages.length > 0) {
-        newPendingMessages = messages.map(msg => ({ role: msg.from, content: msg.content }))
+      if (messages && Array.isArray(messages) && messages.length > 0) {
+        newPendingMessages = messages.map(msg => ({
+          role: msg.from || '未知角色',
+          content: msg.content || '[该角色暂无回复]'
+        }))
       } else if (responseData.from && responseData.content) {
         // 兼容单条回复格式
-        newPendingMessages = [{ role: responseData.from, content: responseData.content }]
+        newPendingMessages = [{
+          role: responseData.from || '系统',
+          content: responseData.content || '操作成功'
+        }]
+      } else {
+        // 异常情况：没有返回任何消息
+        newPendingMessages = [{
+          role: '系统',
+          content: '消息发送成功，但暂时没有收到回复，请稍后再试。'
+        }]
       }
 
       setPendingMessages(newPendingMessages)
+      pendingMessagesRef.current = newPendingMessages
 
       // 如果没有待显示的消息，直接结束loading
       if (newPendingMessages.length === 0) {
@@ -525,16 +568,16 @@ const Game = () => {
                 </div>
               ))}
 
-              {/* 打字机效果消息 */}
-              {pendingMessages.slice(0, typingIndex + 1).map((msg, index) => (
+              {/* 打字机效果消息 - 每次只渲染当前正在打的一条 */}
+              {typingIndex < pendingMessages.length && (
                 <TypewriterMessage
-                  key={`pending-${index}`}
-                  from={msg.role}
-                  content={msg.content}
-                  onComplete={index === typingIndex ? handleTypewriterComplete : undefined}
-                  startDelay={index * 500}
+                  key={`pending-${typingIndex}-${pendingMessages[typingIndex].role}-${pendingMessages[typingIndex].content?.slice(0, 20) || 'empty'}`}
+                  from={pendingMessages[typingIndex].role}
+                  content={pendingMessages[typingIndex].content}
+                  onComplete={handleTypewriterComplete}
+                  startDelay={typingIndex > 0 ? 500 : 0}
                 />
-              ))}
+              )}
 
               {loading && pendingMessages.length === 0 && (
                 <div className="flex justify-start">
