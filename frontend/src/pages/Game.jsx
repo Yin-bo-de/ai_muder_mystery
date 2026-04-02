@@ -35,14 +35,17 @@ const TypewriterMessage = ({ from, content, onComplete, startDelay = 0 }) => {
       setIsTyping(true)
 
       const typeChar = () => {
-        if (indexRef.current < content.length) {
-          setDisplayText(content.slice(0, indexRef.current + 1))
-          indexRef.current++
-          typeTimerRef.current = setTimeout(typeChar, 30)
-        } else {
+        // 处理内容为空的情况
+        if (!content || indexRef.current >= content.length) {
+          setDisplayText(content || '')
           setIsTyping(false)
           onComplete?.()
+          return
         }
+
+        setDisplayText(content.slice(0, indexRef.current + 1))
+        indexRef.current++
+        typeTimerRef.current = setTimeout(typeChar, 30)
       }
 
       typeChar()
@@ -299,12 +302,19 @@ const Game = () => {
       }
 
       // 处理回复 - 支持多条消息
+      let newPendingMessages = []
       if (messages && messages.length > 0) {
-        setPendingMessages(messages.map(msg => ({ role: msg.from, content: msg.content })))
-      } else {
+        newPendingMessages = messages.map(msg => ({ role: msg.from, content: msg.content }))
+      } else if (responseData.from && responseData.content) {
         // 兼容单条回复格式
-        const { from, content } = responseData
-        setPendingMessages([{ role: from, content }])
+        newPendingMessages = [{ role: responseData.from, content: responseData.content }]
+      }
+
+      setPendingMessages(newPendingMessages)
+
+      // 如果没有待显示的消息，直接结束loading
+      if (newPendingMessages.length === 0) {
+        setLoading(false)
       }
 
       if (game_ended || game_status === 'finished') {

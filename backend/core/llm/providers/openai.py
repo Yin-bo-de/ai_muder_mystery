@@ -1,4 +1,5 @@
 import json
+import asyncio
 from typing import Dict, Any, Optional
 from openai import AsyncOpenAI
 from backend.core.llm.base import BaseLLM
@@ -22,13 +23,17 @@ class OpenAILLM(BaseLLM):
 
         try:
             logger.info(f"Sending request to OpenAI, base url: {settings.openai_base_url}, model: {settings.llm_model}, api key: {settings.openai_api_key}")
-            response = await self.client.chat.completions.create(
-                model=settings.llm_model,
-                messages=messages,
-                temperature=temperature,
-                extra_body={
-                    "enable_thinking": False # 是否开启深度思考
-                }
+            # 60秒超时
+            response = await asyncio.wait_for(
+                self.client.chat.completions.create(
+                    model=settings.llm_model,
+                    messages=messages,
+                    temperature=temperature,
+                    extra_body={
+                        "enable_thinking": False # 是否开启深度思考
+                    }
+                ),
+                timeout=60
             )
             return response.choices[0].message.content.strip()
         except Exception as e:
@@ -69,7 +74,11 @@ class OpenAILLM(BaseLLM):
                 format_type = "json_object" if response_format == "json" else response_format
                 kwargs["response_format"] = {"type": format_type}
 
-            response = await self.client.chat.completions.create(**kwargs)
+            # 60秒超时
+            response = await asyncio.wait_for(
+                self.client.chat.completions.create(**kwargs),
+                timeout=60
+            )
             return response.choices[0].message.content.strip()
         except Exception as e:
             logger.error(f"OpenAI chat error: {e}")
