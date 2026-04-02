@@ -1,0 +1,14 @@
+.worktrees/
+venv/
+log/
+__pycache__/
+*.pyc
+.env
+.DS_Store
+node_modules/
+dist/
+build/
+
+# Claude Orchestra state
+.claude/state/
+.gstack/
